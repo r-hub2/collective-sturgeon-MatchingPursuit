@@ -1,0 +1,1583 @@
+---
+title: "Introduction to `MatchingPursuit` package"
+author: "authors: Artur Gramacki and Jarosław Gramacki"
+bibliography: bibliography.bib
+output: 
+  rmarkdown::html_vignette:
+    toc: true
+    number_sections: true  
+    fig_caption: true
+vignette: >
+  %\VignetteIndexEntry{Introduction to `MatchingPursuit` package}
+  %\VignetteEncoding{UTF-8}
+  %\VignetteEngine{knitr::rmarkdown}
+editor_options: 
+  markdown: 
+    wrap: 72
+---
+
+<style>
+
+body {
+  background-color: #ffffff;
+}
+
+h1, h2, h3, h4 {
+  border-bottom: none;
+}
+
+pre {
+  border: 1px solid #3b82f6;
+  border-radius: 6px;  
+}
+
+</style>
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE
+)
+
+old_par <- par("mfrow", "mai", "pty")
+options(width = 999)
+```
+
+## R version and generation time
+
+```{r R_version, include = TRUE, echo = FALSE}
+out <- version
+cat(
+  "R version:    ", 
+  out$major, ".", 
+  out$minor, 
+  "\n", 
+  "Generated on: ", 
+  format(Sys.time(), "%d-%B-%Y"), 
+  sep = ""
+)
+```
+
+## Loading the package
+
+```{r library}
+library(MatchingPursuit)
+```
+
+
+## The purpose and functionality of the package
+
+The presented package enables the analysis of time-series signals using
+the Matching Pursuit (MP) and Orthogonal Matching Pursuit (OMP) algorithms
+(see @Mallat-1993, @Pati-1993, @Durka-2007, @Elad-2010). Additionally, 
+it supports working with EEG (electroencephalogram) and ECG (electrocardiograph) 
+signals. For multi-channel signals, each channel is decomposed independently; 
+atoms are not selected jointly across channels. 
+
+The functionality of the package includes:
+
+
+1. Native R implementations of:
+    - **MP-Matrix** and **OMP-Matrix** for matrix-based dictionaries
+    - **MP-Gabor** and **OMP-Gabor** for Gabor-based dictionaries 
+2. An educational and reference implementation of OMP through `omp_reference()`  
+3. Optional high-performance Gabor-based Matching Pursuit using the external
+   **Enhanced Matching Pursuit Implementation (EMPI)** backend  
+4. Support for Gabor dictionaries via XML-based atom definitions  
+5. Support for biomedical signal formats  
+    - EDF and EDF+ file support  
+    - WFDB record support  
+    - Standard EEG montages (bipolar, referential, average-reference)  
+6. Visualization of time–frequency maps based on MP, OMP, and EMPI results  
+7. Signal pre-processing using notch, low-pass, high-pass, band-pass, and band-stop filters  
+8. Sparse decomposition using arbitrary user-defined dictionaries represented
+   as numeric matrices  
+   
+## Naming convention
+
+In this vignette, we use the following naming convention:
+
+- **MP-Matrix** and **OMP-Matrix** refer to the native R implementations using matrix-based dictionaries.
+- **MP-Gabor** and **OMP-Gabor** refer to the native R implementations using Gabor-based dictionaries.
+- **MP** and **OMP** refer to the algorithms independently of any particular implementation.
+- **EMPI** refers to the external Matching Pursuit implementation developed by Piotr T. Różański and available on [GitHub](https://github.com/develancer/empi).
+
+## Installing the optional EMPI backend
+
+The below `empi_install()` function downloads **Enhanced Matching
+Pursuit Implementation** external program (or **EMPI** for short), see
+@Rozanski-2024, and stores it in the cache directory. The function
+downloads the EMPI program in a version compatible with the operating
+system used (Windows, Linux, MacOS ARM64).
+
+The current version of MatchingPursuit uses EMPI version 1.0.4, for which 
+no precompiled macOS x86_64 binary is available. This limitation affects only 
+the optional EMPI backend. All native R implementations remain fully functional 
+on this platform.
+
+First, the user can check where EMPI will be downloaded from. The `empi_locate()` 
+function automatically detects the operating system and returns the download URL 
+and archive name for the corresponding precompiled EMPI 1.0.4 binary. Binaries 
+are available for the following platforms:
+
+- Windows (x86_64),
+- Linux (x86_64),
+- macOS (ARM64, Apple Silicon).
+
+If no compatible binary is available (e.g., on macOS x86_64), the function 
+displays an informative message and returns NULL invisibly. This limitation affects 
+only the optional EMPI backend; all four native R implementations remain available.
+
+```{r empi_locate, include = TRUE, echo = TRUE}
+empi_locate()
+```
+
+The code in the below chunk has been commented out because CRAN's
+verification rules prohibit automatic binary downloads. Therefore, this
+function cannot be executed while generating this vignette.
+
+```{r empi_install, include = TRUE, echo = TRUE}
+# empi_install()
+```
+
+The user can check whether the EMPI program is installed.
+If EMPI is not installed or is unavailable for the current
+platform, an appropriate message is displayed.
+
+```{r empi_check, include = TRUE, echo = TRUE}
+empi_check()
+```
+
+[Back to menu](#top)
+
+## Quick start
+
+The following example demonstrates the native R MP/OMP workflow using `mp_omp_execute()`. The optional external EMPI-based workflow is presented afterwards.
+
+### Step 1 - Input signal preparation {.unnumbered}
+
+Let us construct an example signal by combining seven non-stationary
+components. The resulting signal (highlighted in blue below) will be
+used to demonstrate the basic functionality of the package.
+
+```{r 7_non_stationary, include = TRUE, echo = TRUE, warning = FALSE}
+fs <- 1024
+T <- 1
+t <- seq(0, T - 1 / fs, 1 / fs)
+N <- length(t)
+
+# 7 non-stationary signals.
+x1 <- sin(2 * pi * (10 + 40 * t) * t)                            # linear chirp
+x2 <- sin(2 * pi * (20 * t^2) * t)                               # nonlinear chirp
+x3 <- (1 + 0.5 * sin(2 * pi * 2 * t))  *  sin(2 * pi * 30 * t)   # AM
+x4 <- sin(2 * pi * 50 * t + 5 * sin(2 * pi * 3 * t))             # FM
+x5 <- exp(-2 * t)  *  sin(2 * pi * 60 * t)                       # decreasing amplitude
+x6 <- sin(2 * pi * (5 + 20 * sin(2 * pi * t)) * t)               # frequency modulated sine wave
+x7 <- t * sin(2 * pi * 40 * t)                                   # increasing amplitude
+
+signal <- data.frame(x = x1 + x2 + x3 + x4 + x5 + x6 + x7)
+```
+
+```{r 7_non_stationary_plot, include = TRUE, echo = FALSE, warning = FALSE, fig.width = 7, fig.height = 7}
+range <- range(signal)
+par(mfrow = c(8, 1), pty = "m", mai = c(0.2, 0.4, 0.2, 0.1))
+
+plot(t, signal$x, type = "l", col = "blue", main = "", xlab = "", ylab = "")
+plot(t, x1, type = "l", ylab = "", xlab = "", xaxt = "n", yaxt = "s", main = "Linear chirp")
+plot(t, x2, type = "l", ylab = "", xlab = "", xaxt = "n", yaxt = "s", main = "Nonlinear chirp")
+plot(t, x3, type = "l", ylab = "", xlab = "", xaxt = "n", yaxt = "s", main = "AM")
+plot(t, x4, type = "l", ylab = "", xlab = "", xaxt = "n", yaxt = "s", main = "FM")
+plot(t, x5, type = "l", ylab = "", xlab = "", xaxt = "n", yaxt = "s", main = "Decreasing amplitude")
+plot(t, x6, type = "l", ylab = "", xlab = "", xaxt = "n", yaxt = "s", main = "Frequency modulated sine wave")
+plot(t, x7, type = "l", ylab = "", xlab = "", xaxt = "n", yaxt = "s", main = "Increasing amplitude")
+
+par(old_par)
+```
+
+Data must be stored in a data frame: rows represent samples for all
+channels, and columns represent channels. Our first demo dataset
+consists of only one channel (one column). The `read_csv_signals()`
+function checks whether the data has the correct structure. The first
+line of the file must contain two numbers: the sampling rate in Hz
+(`freq`) and the signal length in seconds (`sec`). This allows
+verification that the file actually contains `freq*sec` samples.
+
+```{r sample1_csv, include = TRUE, echo = TRUE, warning = FALSE}
+# The sample1.csv file contains exactly the same data as shown in Step 1.
+file <- system.file("extdata", "sample1.csv", package = "MatchingPursuit")
+
+# The first line of the file contains two values:
+# the sampling rate in Hz (1024 Hz here) and the signal duration
+# in seconds (1 s here).
+out <- read.csv(file, header = FALSE)
+head(out)
+
+signal <- read_csv_signals(file)
+signal
+```
+
+### Step 2 - Native R MP decomposition {.unnumbered}
+
+The input data (`signal`) is passed as an argument to the
+`mp_omp_execute()` function, which generates the object of class `mp` 
+containing all atom parameters.
+
+For Gabor-based decomposition, `mp_omp_execute()` provides the high-level
+native R interface. It prepares a parameterized Gabor dictionary and performs
+iterative MP or OMP decomposition by selecting atoms against the current residual,
+without materializing the complete time-domain dictionary. It returns an object
+of class `"mp"`. In this example, classical Matching Pursuit is used; setting
+`mode = "omp"` runs Orthogonal Matching Pursuit instead.
+
+
+```{r mp_omp_execute_1, include = TRUE, echo = TRUE, warning = FALSE}
+fit_mp <- mp_omp_execute(
+  mode = "mp",
+  signal = signal,
+  n_nonzero_coefs = 25
+)
+
+summary(fit_mp)
+```
+
+### Step 3 - Time-frequency map {.unnumbered}
+
+It is now time to generate the final time-frequency (T-F) map for the
+selected channel. To display the T–F map, you can also use `plot.mp()`, 
+the `S3` method for the generic `plot()` function. This function requires 
+an object of class `mp`, such as an object returned by `mp_omp_execute()` 
+or `empi_execute()`. 
+
+
+```{r sample1_plot_1, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 7}
+plot(fit_mp)
+```
+
+By comparing the two signal waveforms below the T-F map, it can be seen
+that the original signal and the reconstructed signal differ only
+minimally. Also, basic signal parameters are displayed, along with
+information about the number of atoms into which the input signal was
+decomposed. Additionally, the energy of the input signal and the reconstructed
+signal (from the atoms) is calculated. The decomposition reduces the residual 
+energy by 92.45% relative to the original signal energy.
+Naturally, increasing the number of generated atoms will likely bring
+the energy of the reconstructed signal closer to 100%.
+
+Alternatively, you can use the `tf_map()` function to display a time-frequency map. 
+The function provides greater control over the visualization process and offers 
+additional functionality, such as saving time-frequency maps to a file. See the 
+function documentation for details.
+
+In the plot below, the centers of the atoms are marked with numbers indicating
+the order in which they were selected during decomposition. The color palette
+and the `mode`, `display_scale`, `db_range`, `shortening_factor_x`, and
+`shortening_factor_y` parameters have also been modified.
+
+```{r sample1_plot_2, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 7}
+out <- tf_map(
+  x = fit_mp,
+  channel = 1,
+  freq_divide = 4,
+  mode = "energy",
+  display_scale = "db",
+  db_range = 40,
+  shortening_factor_x = 4,
+  shortening_factor_y = 4,  
+  palette = "Inferno",
+  reverse_palette = FALSE,
+  atom_centers = "numbers"
+)
+```
+
+### Step 4 - Optional EMPI-based decomposition {.unnumbered}
+
+The same signal can also be decomposed using the optional external
+Enhanced Matching Pursuit Implementation (EMPI) backend. Note that
+EMPI must be installed separately before `empi_execute()` can be used.
+
+::: {#important_note}
+
+**Important note:** The code in the chunk below has been commented out
+because CRAN's verification rules prohibit automatic binary downloads.
+`empi_execute()` function requires that EMPI is installed, otherwise it
+terminates with an error message. Therefore, this function cannot be
+executed here. This is why the output object from the `empi_execute()`
+has been generated in advance and included in the package as `rds` file.
+In the next chunk, the `plot()` and `tf_map()` functions use this file as 
+input.
+
+:::
+
+Notice the `empi_options` parameter in the `empi_execute()` function.
+You can omit this parameter, and the EMPI program will run
+with the default values set in the function
+(`"-o local --gabor -i 50"`). It is also worth noting that the EMPI program
+offers a wide range of configuration options. Details can be found in
+the `README.md` file located in the directory where the EMPI program was
+installed. In our example, parameters were set to instruct the program
+to find 25 atoms.
+
+```{r empi_execute, include = TRUE, echo = TRUE, warning = FALSE}
+# sample1_empi_out <- empi_execute(
+#   signal = signal,
+#   empi_options = "-o local --gabor -i 25",
+# )
+
+# saveRDS(sample1_empi_out, file = "sample1.rds")
+```
+
+Now, let's load a previously generated result (stored in the `sample1.rds` file).
+
+```{r sample1_plot_3, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 7}
+file <- system.file("extdata", "sample1.rds", package = "MatchingPursuit")
+sample1_empi_out <- readRDS(file = file)
+
+plot(sample1_empi_out)
+```
+The T-F map is similar to the previous one, although some differences in
+atom selection can be observed. The decomposition reduces the residual 
+energy by 92.69% relative to the original signal energy.
+
+[Back to menu](#top)
+
+## Electroencephalogram (EEG) analysis
+
+In this section, we demonstrate how to analyze electroencephalography
+(EEG) signals using the Matching Pursuit algorithm. The package provides
+a dedicated function for reading files in EDF and EDF+ (European Data
+Format). It also supports three types of EEG montages and allows for
+signal filtering.
+
+### Step 1 - Reading EEG data {.unnumbered}
+
+Reading an example EEG signal (EDF file). The signal is 10 seconds long
+and consists of 20 channels (19 plus a special channel called the
+annotation channel that does not contain EEG signal data). The sampling
+rate is 256 Hz for each channel with EEG data. The channels have
+standard names.
+
+```{r read_edf_params, include = TRUE, echo = TRUE, warning = FALSE}
+file <- system.file("extdata", "EEG.edf", package = "MatchingPursuit")
+
+# Read signal parameters and display them in a tabular form.
+eeg <- read_edf_signals(file)
+signal_eeg <- eeg$signal
+sampling_frequency <- eeg$sampling_frequency
+time <- seq(0, nrow(signal_eeg) - 1) / sampling_frequency
+```
+
+### Step 2 - Filtering {.unnumbered}
+
+EEG signals are rarely analyzed without prior filtering. Using the
+`design_filters()` function, you can define the filter parameters and
+then apply the filter to the signal. The filter parameters listed below
+use typical values recommended in the literature for EEG signal
+analysis.
+
+```{r eeg_filtering, include = TRUE, echo = TRUE, warning = FALSE}
+# Filter parameters that will be used (quite typical in filtering EEG signals).
+fc <- design_filters(
+   sampling_frequency = sampling_frequency,
+   notch = c(49, 51),
+   lowpass = 40,
+   highpass = 1,
+)
+
+# Filtering input signals.
+signal_eeg_f <- signal_eeg
+
+for (m in 1:ncol(signal_eeg_f)) {
+  signal_eeg_f[, m] = signal::filtfilt(fc$notch, signal_eeg[, m])      # 50Hz notch filter
+  signal_eeg_f[, m] = signal::filtfilt(fc$lowpass, signal_eeg_f[, m])  # Low pass IIR Butterworth
+  signal_eeg_f[, m] = signal::filtfilt(fc$highpass, signal_eeg_f[, m]) # High pass IIR Butterwoth
+}
+```
+
+### Step 3 - Resampling {.unnumbered}
+
+Sometimes it is necessary to change the sampling frequency (increase —
+*upsampling* or decrease — *downsampling*). In the example below, the original
+sampling frequency is reduced from 256 Hz to 128 Hz.
+
+```{r read_edf_signal_resampling, include = TRUE, echo = TRUE, warning = FALSE}
+signal_eeg_f_r <- resample_signal(signal = signal_eeg_f, p = 1, q = 2)
+time_128 <- seq(0, nrow(signal_eeg_f_r) - 1) / (sampling_frequency / 2)
+sampling_frequency_r <- 128
+```
+
+The effect of the preprocessing (filtering and resampling) is illustrated below. 
+Although filtering removes baseline drift and high-frequency noise and downsampling 
+reduces the sampling frequency, the overall morphology of the EEG waveform is well preserved.
+
+```{r filtering_and__resampling_plot, include = TRUE, echo = FALSE, warning = FALSE, fig.width = 7, fig.height = 5}
+old_par <- par("mfrow", "mai", "mgp")
+par(mfrow = c(3, 1), pty = "m", mai = c(0.35, 0.5, 0.4, 0.1), mgp = c(1.5, 0.5, 0))
+
+rg <- range(c(signal_eeg[, 1], signal_eeg_f[, 1], signal_eeg_f_r[, 1]))
+
+plot(
+  time,
+  signal_eeg[, 1],
+  type = "l",
+  xlab = "Time (s)",
+  ylab = "Amplitude",
+  main = "Original EEG signal, channel Fp1",
+  col = "blue",
+  ylim = rg,
+  panel.first = grid()
+)
+abline(h = 0, col = "gray")
+
+plot(
+  time,
+  signal_eeg_f[, 1],
+  type = "l",
+  xlab = "Time (s)",
+  ylab = "Amplitude",
+  main = "Filtered EEG signal, channel Fp1",
+  col = "blue",
+  ylim = rg,
+  panel.first = grid()
+)
+abline(h = 0, col = "gray")
+
+plot(
+  time_128,
+  signal_eeg_f_r[, 1],
+  type = "l",
+  xlab = "Time (s)",
+  ylab = "Amplitude",
+  main = "Filtered and downsampled EEG signal (128 Hz), channel Fp1",
+  col = "blue",
+  ylim = rg,
+  panel.first = grid()
+)
+abline(h = 0, col = "gray")
+par(old_par)
+```
+
+### Step 4 - Montage construction {.unnumbered}
+
+A bipolar montage is created (the classical *double banana* montage),
+where each channel compares two adjacent electrodes. In the first step,
+you define the pairs of electrodes to be connected using the `pairs`
+list. In the second step, the `eeg_montage()` function generates the
+required montage.
+
+```{r eeg_montage, include = TRUE, echo = TRUE, warning = FALSE}
+# Pairs of signals for bipolar montage (so called "double banana").
+pairs <- list(
+  c("Fp2", "F4"), c("F4", "C4"), c("C4", "P4"), c("P4", "O2"), c("Fp1", "F3"), c("F3", "C3"),  
+  c("C3", "P3"), c("P3", "O1"), c("Fp2", "F8"), c("F8", "T4"), c("T4", "T6"), c("T6", "O2"),
+  c("Fp1", "F7"), c("F7", "T3"), c("T3", "T5"), c("T5", "O1"), c("Fz", "Cz"), c("Cz", "Pz")
+)
+
+# Make the bipolar montage.
+signal_eeg_f_r_m <- eeg_montage(
+  signal_eeg_f_r,
+  montage_type = c("bipolar"),
+  bipolar_pairs = pairs
+)
+
+# Original signal (first 6 rows, first 6 channels).
+signal_eeg_f_r[1:6, 1:6]
+
+# Signal after banana montage (first 6 rows, first 6 channels).
+signal_eeg_f_r_m[1:6, 1:6]
+```
+
+### Step 5 - MP decomposition {.unnumbered}
+
+```{r eeg_mp_omp_execute, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 7}
+
+# For example decomposition, get only one channel.
+sig <- as_sig(signal_eeg_f_r_m[, 2], sampling_frequency_r)
+
+eeg_mp_out <- mp_omp_execute(
+  mode = "mp",
+  signal = sig,
+  n_nonzero_coefs = 50
+)
+```
+
+### Step 6 - Time-frequency map {.unnumbered}
+
+Generating the final time-frequency map for the selected channel
+(`r ch <- 1; colnames(signal_eeg_f_r_m)[ch]`). The centers of atoms (in
+the sense of time and frequency coordinates) are now marked with white
+crosses.
+
+Comparing the two signal waveforms under the T-F map, it can be seen
+that the original and reconstructed signals differ only minimally.
+
+Below the plot, basic signal parameters are displayed, along with
+information about the number of atoms into which the input signal was
+decomposed.
+
+Additionally, the energy of the input signal and the reconstructed
+signal (from the generated atoms) is calculated. The results show that
+nearly all of the energy of the original signal (95.98%) is "explained"
+by the generated atoms.
+
+```{r eeg_tf_map, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 7}
+plot(eeg_mp_out)
+summary(eeg_mp_out)
+```
+
+### Step 7 - Displaying EEG signals using `plot()` (optional) {.unnumbered}
+
+The package also provides the `plot.edf()` function, an S3 method for 
+`plot()` function, for visualization of multichannel EEG recordings. The 
+function accepts an object of class `edf` returned by `read_edf_signals()` 
+and displays the selected time interval using a conventional stacked EEG layout.
+
+Since the preprocessing functions are designed to operate on generic multichannel 
+signal matrices, they are independent of the `edf` class and can be applied to 
+signals imported from different file formats. Therefore, before using `plot.edf()`, 
+the processed signals are combined with the corresponding metadata into an object 
+of class `edf`.
+
+The `panel_height` argument controls the vertical spacing between adjacent channels. 
+If it is `NULL`, an appropriate value is determined automatically to prevent overlap 
+between signals. The selected value is reported in the R console.
+
+```{r plot_eeg_filt_resamp_mont, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 7}
+edf_processed <- structure(
+  list(
+    signal = as.data.frame(signal_eeg_f_r_m),
+    sampling_frequency = sampling_frequency_r,
+    time = time_128,
+    signal_names = colnames(signal_eeg_f_r_m),
+    record_name = basename(file)
+  ),
+  class = "edf"
+)
+
+plot(
+  x = edf_processed,
+  begin = 0,
+  end = 10,
+  panel_height = NULL,
+  rainbow = FALSE,
+  bg_colour = "white",
+  txt_col = "blue",
+  zero_line = TRUE,
+  main = "EEG after filtering, resampling, and double banana montage"
+)
+```
+
+The same approach can be used to visualize the original EEG recording before filtering, resampling, and montage construction.
+
+```{r plot_orig_eeg, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 7}
+
+plot(
+  x = eeg,
+  begin = 0,
+  end = 10,
+  panel_height = NULL,
+  rainbow = FALSE,
+  bg_colour = "white",
+  txt_col = "blue",
+  zero_line = TRUE,
+  main = "Original EEG before preprocessing"
+)
+```
+
+[Back to menu](#top)
+
+## Electrocardiography (ECG) analysis
+
+In this section, we demonstrate how to analyze electrocardiography (ECG)
+signals using the Matching Pursuit algorithm. The package provides a
+dedicated function for reading files in WFDB (WaveForm DataBase) format.
+Once the ECG data has been loaded, further analysis is essentially the
+same as demonstrated in previous chapters.
+
+### Step 1 - Reading ECG data {.unnumbered}
+
+Reading an example ECG signal (`.dat` and `.hea` files). The signal is
+10 seconds long and consists of 12 channels. The sampling rate is 100
+Hz. The channels have standard names. The data comes from the repository
+available at [PhysioNet](https://physionet.org/content/ptb-xl/1.0.3/).
+
+```{r read_wfdb_signals, include = TRUE, echo = TRUE, warning = FALSE}
+file <- system.file("extdata", "00001_lr.hea", package = "MatchingPursuit")
+
+out_ecg <- read_wfdb_signals(file)
+
+head(out_ecg$signal)
+out_ecg$sampling_frequency
+out_ecg$lead_names
+out_ecg$record_name
+```
+
+### Step 2 - MP decomposition {.unnumbered}
+
+The input data (`signal`) is passed as an argument to the
+`mp_omp_execute()` function, which generates the object of class `mp` 
+containing all atom parameters.
+
+```{r ecg_mp_omp_execute, include = TRUE, echo = TRUE, warning = FALSE}
+# For example decomposition, get only one channel.
+
+out_ecg_1_channel <- out_ecg
+out_ecg_1_channel$signal <- as.matrix(out_ecg$signal[, 1])
+out_ecg_1_channel$lead_names <-  "I"
+
+ecg_mp_out <- mp_omp_execute(
+  mode = "mp",
+  signal = out_ecg_1_channel
+)
+
+summary(ecg_mp_out)
+```
+
+### Step 3 - Time-frequency map {.unnumbered}
+
+It is now time to generate the final time-frequency (T-F) map for the
+selected channel.
+
+```{r 00001_lr, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 7}
+# Create time-frequency map based on atoms.
+out <- tf_map(
+  x = ecg_mp_out,
+  channel = 1,
+  verbose = TRUE
+)
+```
+
+### Step 4 - ECG printout (optional) {.unnumbered}
+
+The package also includes a function for displaying ECG signals in a
+layout corresponding to standard paper ECG printouts. A typical ECG
+paper layout was used, with a small grid of `0.04 s × 0.1 mV` and a
+large grid of `0.20 s × 0.5 mV`. To do this, you can use `plot.wfdb()`,
+the `S3` method for the generic `plot()` function. This function
+requires an object of class `ecg`, created with `read_wfdb_signals()`.
+
+```{r plot_ecg, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 7}
+plot(
+  x = out_ecg,
+  begin = 0,
+  end = 10,
+  panel_height = 1,
+  zero_line = FALSE,
+  small_squares = TRUE
+)
+
+```
+
+[Back to menu](#top)
+
+## Sparse decomposition of a synthetic multicomponent signal
+
+In this chapter, we present a specific data example adapted from the
+work of @Durka-2007. The signal consists of a mixture of seven
+components: (a) four Gabor functions with different parameters, (b) a
+unit impulse, (c) a sinusoidal waveform, and (d) a chirp signal where 
+frequency varies continuously over time.
+
+```{r chirp_def, include = TRUE, echo = FALSE, warning = FALSE}
+n <- 1280
+f <- 128
+t1 = n / f
+t <- seq(from = 0, to = n - 1, by = 1) / f
+
+g1 <- gabor_atom(n, f, mean = 2, phase = 0, sigma = 1, frequency = 50, normalization = FALSE)
+g2 <- gabor_atom(n, f, mean = 8, phase = 0, sigma = 1.5, frequency = 25, normalization = FALSE)
+g3 <- gabor_atom(n, f, mean = 2, phase = 0, sigma = 2, frequency = 30, normalization = FALSE)
+g4 <- gabor_atom(n, f, mean = 7, phase = 0, sigma = 0.5, frequency = 15, normalization = FALSE)
+imp <- rep(0, n)
+imp[n / 2] <- 4
+sine <- 0.2 * sin(2 * pi * 3 * t)
+chirp <- signal::chirp(t = t, f0 = 0, t1 = t1, f1 = 50, form = c("linear"), phase = 0)
+signal <- g1$gabor + g2$gabor + g3$gabor + g4$gabor + imp  + chirp + sine
+```
+
+```{r chirp_plot, include = TRUE, echo = FALSE, warning = FALSE, fig.width = 7, fig.height = 7}
+par(mfcol = c(8, 1), pty = "m", mai = c(0.2, 0.1, 0.2, 0.1)) 
+
+ylim <- c(-2, 2)
+plot(t, signal,   ylim = ylim, xaxt = "s", yaxt = "n", bty = "o", col = "blue",  type = "l", xlab = "", ylab = "", main = "The sum of the below functions")
+plot(t, g1$gabor, ylim = ylim, xaxt = "n", yaxt = "n", bty = "o", col = "brown", type = "l", xlab = "", ylab = "",   main = "Gabor: f = 50Hz, mean = 2, sigma = 1, phase = 0")
+plot(t, g2$gabor, ylim = ylim, xaxt = "n", yaxt = "n", bty = "o", col = "brown", type = "l", xlab = "", ylab = "",   main = "Gabor: f = 25Hz, mean = 8, sigma = 1.5, phase = 0")
+plot(t, g3$gabor, ylim = ylim, xaxt = "n", yaxt = "n", bty = "o", col = "brown", type = "l", xlab = "", ylab = "",   main = "Gabor: f = 30Hz, mean = 2, sigma = 2, phase = 0")
+plot(t, g4$gabor, ylim = ylim, xaxt = "n", yaxt = "n", bty = "o", col = "brown", type = "l", xlab = "", ylab = "",   main = "Gabor: f = 15Hz, mean = 7, sigma = 0.5, phase = 0")
+plot(t, imp,      ylim = ylim, xaxt = "n", yaxt = "n", bty = "o", col = "brown", type = "l", xlab = "", ylab = "",   main = "Unit impulse")
+plot(t, sine,     ylim = ylim, xaxt = "n", yaxt = "n", bty = "o", col = "brown", type = "l", xlab = "", ylab = "",   main = "Sine wave: 3 Hz")
+plot(t, chirp,    ylim = ylim, xaxt = "n", yaxt = "n", bty = "o", col = "brown", type = "l", xlab = "", ylab = "",   main = "Linear-frequency chirp (0Hz - 50Hz)")
+
+par(old_par)
+```
+
+In the T–F map, all signal components—except for the chirp—are
+represented clearly and accurately (i.e., blobs for Gabor functions, a
+horizontal line for the sine wave, and a vertical line for the unit
+impulse). However, the chirp signal is decomposed into several separate
+blobs. This behavior arises from the discrete nature of the atom
+dictionary used in the Matching Pursuit algorithm, which prevents a continuous
+representation of a signal with smoothly varying frequency. This
+limitation (and, in some respects, a drawback) of the Matching Pursuit algorithm
+should be taken into account.
+
+```{r chirp_plot_tf_1, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 6}
+sig_file <- system.file("extdata", "sample2.csv", package = "MatchingPursuit")
+signal <- read_csv_signals(sig_file, col_names_in_csv = FALSE)
+
+sample2_mp_omp_out <- mp_omp_execute (
+  mode = "omp",
+  signal = signal
+)
+```
+
+```{r chirp_plot_tf_2, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 6}
+out <- tf_map(
+  x = sample2_mp_omp_out,
+  channel = 1,
+  freq_divide = 1,
+  mode = "energy",
+  display_scale = "db",
+  db_range = 12
+)
+
+```
+
+[Back to menu](#top)
+
+## The Matching Pursuit algorithm in a nutshell
+
+The Matching Pursuit algorithm is well-known and described in the
+literature. Its purpose is to approximate the analyzed signal using
+so-called atoms (the text below is adapted from @Kunik-2025).
+
+Given a discrete signal $f \in \mathbb{R}^n$, and a possibly overcomplete
+dictionary $D =\{g_{\gamma}\}_{\gamma \in \Gamma}$ of
+normalized atoms $\|g_{\gamma}\|=1$ Matching Pursuit finds a sparse signal
+representation
+
+$$
+f \approx \sum_{n = 0}^{N-1} a_n g_{\gamma_n},
+\tag{1}
+$$ 
+where $a_n \in \mathbb{R}$ are the expansion coefficients, $g_{\gamma_n} \in D$ 
+are the selected atoms, and $N$ denotes the number of iterations performed by the 
+algorithm. In practice, the decomposition may terminate earlier if a predefined 
+stopping criterion is satisfied. In most practical cases $N \ll |D|$, where $|D|$ 
+denotes the number of atoms in the dictionary. Also, $g_{\gamma}$ is the dictionary 
+atom indexed by $\gamma$ and $\Gamma$ is the corresponding index set.
+
+In the ideal case, the linear expansion (1) should include all atoms
+$g_{\gamma_n}$ that represent the relevant structures of the signal $f$.
+For real signals, such an ideal scenario is rarely possible, and some
+form of approximation is required. This task can be accomplished
+elegantly using the Matching Pursuit algorithm, which was first proposed by
+@Mallat-1993 in the context of signal processing.
+
+Each atom $g_{\gamma}$ is typically a time-frequency shifted, scaled version 
+of a prototype function, such as the Gabor function (often called a 
+Gaussian-windowed sinusoid). The dictionary is constructed to cover a wide range 
+of time and frequency characteristics. A continuous-time real-valued Gabor 
+function can be written as
+
+$$
+g_{\gamma}(t) = 
+K(\gamma) e^{- \pi \left( \frac{t-\mu}{\sigma} \right) ^2}
+\cos(\omega (t - \mu) + \phi), \tag{2}
+$$
+
+where $\gamma = (\mu, \omega, \sigma, \phi)$ denotes a point in a
+four-dimensional parameter space and $K(\gamma)$ is such that
+$||g_{\gamma}|| = 1$. It is easy to see that Gabor functions are
+constructed by multiplying Gaussian envelopes with cosine oscillations
+of different frequencies $\omega$ and phases offset $\phi$. By
+multiplying these two functions, we can obtain a wide variety of shapes
+depending on their parameters. A few examples of Gabor function are
+presented in figure below (in blue). The sinusoidal plane wave (in gray)
+is modulated by a Gaussian envelope (in red).
+
+```{r gabor_atom, include = TRUE, echo = FALSE, fig.width = 7, fig.height = 5, fig.align = 'center'}
+N <- 512
+fs <- 256
+# normalization = TRUE --> signal's norm = 1
+
+par(mfrow = c(2,2), pty = "m", mai = c(0.4, 0.4, 0.3, 0.2))
+
+n <- 4
+
+sigmas <- c(0.5, 0.2, 0.8, 0.5)
+frequencies <- c(14, 8, 4, 1)
+phases <- c(0, 1, 1.5, -2)
+means = c(0.5, 0.8, 1, 1.5)
+
+s <- rep(0, N)
+
+for (i in c(1:n)) {
+  sigma <- sigmas[i]
+  frequency <- frequencies[i]
+  phase <- phases[i]
+  mean <- means[i]
+  main <- latex2exp::TeX(paste(
+    "$\\mu=$", means[i], ", ", 
+    "$\\sigma=$", sigmas[i], ", ",
+    "$\\f=$", frequencies[i], ", ",
+    "$\\phi=$", phases[i], 
+    sep = ""
+    )
+  )
+  
+  gb <- gabor_atom(N, fs, mean, phase, sigma, frequency, normalization = FALSE)
+
+  plot(
+    gb$time, 
+    gb$gauss, type="l", ylim = c(-1, 1), col = "red", 
+    xlab= "", ylab= "",
+    xaxt = "t", yaxt = "t", bty = "or",
+    cex.axis = 1, lwd = 2,
+    main = main)
+  lines(gb$time, gb$cosine, type = "l", col = "grey")
+  lines(gb$time, gb$gabor, col="blue", lwd = 2)
+  
+  s <- s + gb$gabor
+}
+
+par(old_par)
+```
+
+The Matching Pursuit (MP) algorithm is an iterative greedy algorithm for 
+decomposing a signal into a sparse linear combination of atoms selected from 
+a dictionary. In each iteration, MP selects an atom $g_{\gamma_n}$ from the 
+dictionary $D$ that best matches the current residual signal $R^n$. Formally, 
+at the beginning of the decomposition ($n=0$), the initial residual and signal 
+approximation are given by
+
+$$
+R^0 = f \tag{3}
+$$ 
+and 
+
+$$
+f^0 = 0. \tag{4}
+$$ 
+
+For each iteration $n = \{0,1,\ldots, N-1\}$, the atom
+$g_{\gamma_n} \in D$ maximizing the absolute inner product with the current 
+residual is selected:
+
+$$
+g_{\gamma_n} = \operatorname*{arg\,max}_{\gamma \in \Gamma} | \langle R^{n}, g_{\gamma} \rangle |. \tag{5}
+$$ 
+The coefficients $a_n$ in (1) are
+
+$$
+a_n = \langle R^{n}, g_{\gamma_n} \rangle \tag{6} 
+$$ 
+
+and updated function approximation is defined as
+
+$$
+f^{n+1} = f^{n} + a_n g_{\gamma_n}. \tag{7}
+$$ 
+
+Similarly, updated residual is defined as
+
+$$
+R^{n+1} = R^{n} - a_n g_{\gamma_n}. \tag{8}
+$$ 
+
+Repeating this procedure yields a sequence of progressively improved signal approximations. 
+After $N$ iterations, the signal $f$ is approximated as
+
+$$
+f \approx \sum_{n = 0}^{N-1} \langle R^n,  g_{\gamma_n} \rangle g_{\gamma_n} = \sum_{n = 0}^{N-1} a_n g_{\gamma_n} \tag{9}
+$$ 
+
+or equivalently
+
+$$
+f = \sum_{n = 0}^{N-1} \langle R^n, g_{\gamma_n} \rangle g_{\gamma_n} + R^{N}. \tag{10}
+$$ 
+
+The procedure stops when $\|R^{n+1}\|_2$ falls below a predefined
+threshold or when a fixed number of iterations has been reached
+
+Finding an optimal $N$-term approximation over a redundant dictionary is, in general, 
+NP-hard. MP therefore employs a greedy strategy that provides an efficient 
+approximate solution with substantially lower computational cost. Its main advantage 
+is the relatively simple iterative structure and comparatively low computational cost.
+
+However, once an atom has been selected according to (5), its coefficient is not 
+re-estimated in subsequent iterations. Consequently, the 
+coefficients of previously selected atoms may become suboptimal when additional 
+correlated atoms are added to the approximation.
+
+Because the selected atoms are normalized, each MP iteration removes an amount of 
+squared $\ell_2$ energy equal to $|\langle R^n,g_{\gamma_n}\rangle|^2$ from the 
+current residual. Consequently, the signal energy can be decomposed as  
+
+$$
+||f||^2_2 = \sum_{n = 0}^{N-1} |\langle R^n,  g_{\gamma_n} \rangle |^2 + ||R^{N}||^2_2. \tag{11}
+$$
+
+This identity is sometimes referred to as the energy conservation property of Matching Pursuit.
+
+
+```{r restore_par, include = FALSE}
+par(old_par)
+```
+
+[Back to menu](#top)
+
+## The Orthogonal Matching Pursuit algorithm in a nutshell
+
+The package also provides an implementation of the Orthogonal Matching
+Pursuit (OMP) algorithm. The OMP algorithm is closely related to
+MP, but differs in how approximation coefficients are estimated.
+
+In the classical MP algorithm, after an atom has been selected, only
+the residual signal is updated (8). The previously selected
+atoms and their coefficients remain unchanged and are not re-estimated
+in subsequent iterations.
+
+OMP addresses this limitation by recomputing the coefficients of all
+selected atoms after each atom selection. As a result, the new residual is
+orthogonal to the subspace spanned by all selected atoms.
+
+At each iteration, OMP selects the next atom $g_{\gamma_n}$ by
+maximizing its correlation with the current residual, as in
+(5). The crucial difference from MP lies in the
+subsequent estimation of the coefficients. After the new atom has been
+added to the selected set, the coefficients are obtained by solving a
+least-squares problem
+
+
+$$
+\mathbf{a}^{(n)}
+=
+\operatorname*{arg\,min}_{\mathbf{c}}
+\left\|
+f - D_n \mathbf{c}
+\right\|_2^2, \tag{12}
+$$
+
+where $\mathbf{c}$ is the vector of coefficients associated with the selected atoms, 
+and $D_n$ denotes the matrix whose columns are the atoms selected up to and including 
+iteration $n$:
+
+
+$$
+D_n =
+[g_{\gamma_0},g_{\gamma_1},\ldots,g_{\gamma_n}]. \tag{13}
+$$
+
+Assuming that $D_n$ has full column rank, the least-squares solution is
+
+$$
+\mathbf{a}^{(n)}
+=
+(D_n^T D_n)^{-1}D_n^T f. \tag{14}
+$$
+In the OMP implementation, this least-squares problem is solved efficiently using 
+an incremental Cholesky factorization. Rather than recomputing the solution from 
+scratch after each newly selected atom, the Cholesky factor is updated as the 
+active dictionary grows, and the coefficients are obtained by forward and 
+backward substitution.
+
+This coefficient re-estimation is the core difference between OMP and MP. Instead 
+of simply adding the contribution of the newly selected atom, as in (5), OMP projects 
+the original signal $f$ orthogonally onto the subspace spanned by all currently 
+selected atoms.
+
+The new residual is then calculated as
+
+$$
+R^{n+1} = f - D_n \mathbf{a}^{(n)}. \tag{15}
+$$
+
+Because the residual is orthogonal to the span of the selected atoms,
+its correlation with every selected atom is zero (in exact arithmetic). Consequently, a
+previously selected atom cannot be selected again.
+
+[Back to menu](#top)
+
+## Comparison of MP and OMP
+
+Both MP and OMP use a greedy correlation-based strategy to select atoms from a dictionary. The main difference between the two algorithms lies in the way the coefficients associated with the selected atoms are estimated and the residual is updated. In MP, only the coefficient of the newly selected atom is estimated at each iteration, whereas OMP jointly re-estimates the coefficients of all atoms selected so far. 
+
+The main advantage of OMP is that, after solving the least-squares problem, the residual is orthogonal to the subspace spanned by all selected atoms. Consequently, the coefficients of previously selected atoms can be re-estimated when new atoms are added. In contrast, MP does not revisit previously estimated coefficients, which makes it computationally simpler. OMP often achieves a lower reconstruction error than MP for a given number of selected atoms, although this is not guaranteed for every signal and dictionary.
+
+The choice between MP and OMP therefore represents a trade-off between computational efficiency and approximation accuracy. MP may be preferable when computational simplicity and speed are important, whereas OMP generally provides a more accurate reconstruction for a given number of selected atoms and may require fewer atoms to achieve a prescribed reconstruction accuracy. This improvement comes at the cost of higher computational complexity, since the coefficients of all selected atoms must be jointly updated after each iteration.
+
+[Back to menu](#top)
+
+## Pure R implementation of the MP and OMP algorithms
+
+### Core MP and OMP functions  {.unnumbered}
+
+The native R implementation is built around two core functions, `mp_core()` and
+`omp_core()`, which implement the Matching Pursuit and Orthogonal Matching Pursuit
+algorithms, respectively. These functions form the general-purpose sparse
+decomposition layer of the package and are independent of any particular atom
+family or dictionary construction method.
+
+Both functions operate on user-defined dictionaries represented as numeric
+matrices, with candidate atoms stored in columns. This design allows the core
+algorithms to be used not only within the Gabor-based workflow provided by the
+package, but also with arbitrary dictionaries constructed independently by the
+user.
+
+To demonstrate that the core solvers are independent of the Gabor-specific workflow, 
+the following examples use a simple user-defined matrix dictionary. 
+
+```{r cores_example_1, include = TRUE, echo = TRUE, warning = FALSE}
+dictionary <- matrix(
+  c(
+     0.098, -0.308, -0.342, -0.894,
+     0.928,  0.674, -0.270,  0.283,
+     0.145, -0.326,  0.810, -0.114,
+    -0.170, -0.466,  0.377, -0.036,
+     0.281, -0.357,  0.105, -0.327
+  ),
+  nrow = 5,
+  byrow = TRUE
+)
+
+# Although mp_core() and omp_core() normalize dictionary atoms internally, 
+# the atoms are normalized explicitly here so that the coefficients used to 
+# construct the signal have a direct interpretation.
+dictionary <- sweep(dictionary, 2, sqrt(colSums(dictionary^2)), "/")
+
+# Signal constructed from two correlated dictionary atoms
+signal <- 1.5 * dictionary[, 1] - 0.8 * dictionary[, 2]
+```
+
+After defining the dictionary and signal, the MP and OMP decompositions can be performed.
+
+```{r cores_example_2, include = TRUE, echo = TRUE, warning = FALSE}
+fit_mp <- mp_core(
+  dictionary = dictionary,
+  signal = signal,
+  n_nonzero_coefs = 2
+)
+
+fit_omp <- omp_core(
+  dictionary = dictionary,
+  signal = signal,
+  n_nonzero_coefs = 2
+)
+```
+
+The decomposition results can then be compared in terms of the selected atoms, estimated coefficients, and residual error.
+
+```{r cores_example_3, include = TRUE, echo = TRUE, warning = FALSE}
+fit_mp$support
+fit_omp$support
+
+fit_mp$coefs
+fit_omp$coefs
+
+sum(fit_mp$residual^2)
+sum(fit_omp$residual^2)
+```
+
+The two examples illustrate the different behavior of MP and OMP when dictionary atoms 
+are correlated. Both algorithms identify the same relevant atoms, but OMP re-estimates 
+all active coefficients after each new atom is added. As a result, OMP recovers the 
+original coefficients more accurately and produces a smaller residual error. In contrast, 
+MP updates the approximation sequentially and does not revise previously estimated 
+coefficients, which can lead to a less accurate reconstruction for the same number of 
+selected atoms.
+
+### High-level decomposition interface {.unnumbered}
+
+The `mp_omp_execute()` function provides a convenient high-level interface for Gabor-based 
+decomposition. After loading the signal, the user only needs to select the decomposition mode 
+and specify the main analysis parameters.
+
+```{r omp_read_signal, include = TRUE, echo = TRUE, warning = FALSE}
+sig_file <- system.file("extdata", "sample1.csv", package = "MatchingPursuit")
+signal <- read_csv_signals(sig_file, col_names_in_csv = FALSE)
+```
+
+The decomposition can then be performed using either OMP or classical MP. The returned 
+object is ready for direct visualization with `plot()`.
+
+```{r mp_omp_execute_2, include = TRUE, echo = TRUE, warning = FALSE, fig.width = 7, fig.height = 7}
+fit <- mp_omp_execute(
+   mode = 'omp',          # or "mp" for classical Matching Pursuit
+   signal = signal,
+   n_nonzero_coefs = 50,
+   verbose = FALSE
+ )
+
+plot(fit)
+```
+
+### Gabor dictionary preparation {.unnumbered}
+
+For educational and experimental purposes, the dictionary preparation steps
+performed internally by `mp_omp_execute()` can also be carried out explicitly.
+These include generating an XML file containing the dictionary parameters using
+`generate_xml_dict()` and reading it with `read_gabor_dict()`. The resulting
+parameterized dictionary can be passed directly to `mp_core_gabor()` or
+`omp_core_gabor()` for iterative decomposition.
+
+```{r generate_xml_dict, include = TRUE, echo = TRUE, warning = FALSE}
+sampling_frequency <- signal$sampling_frequency
+signal_length <- nrow(signal$signal)
+duration <- nrow(signal$signal) / sampling_frequency
+
+xml_file <- tempfile(fileext = ".xml")
+
+dict <- generate_xml_dict(
+   N = signal_length,
+   file = xml_file
+)
+```
+
+### Reading the Gabor dictionary {.unnumbered}
+
+The `read_gabor_dict()` function reads the XML-based dictionary specification 
+and returns the corresponding candidate Gabor atom definitions. Depending on 
+the specification, the resulting set may contain tens or hundreds of thousands 
+of candidate atoms. For format details, see the section 
+**XML-based atom dictionary specification**.
+
+```{r read_gabor_dict, include = TRUE, echo = TRUE, warning = FALSE}
+atoms_dict <- read_gabor_dict(
+  xml_file = xml_file, 
+  sampling_frequency = sampling_frequency, 
+  duration = duration, 
+  full_atoms_in_signal = FALSE,
+  verbose = FALSE
+)
+
+dim(atoms_dict)
+head(atoms_dict)
+```
+
+### Iterative Gabor atom selection {.unnumbered}
+
+The parameterized dictionary is passed directly to `mp_core_gabor()` or
+`omp_core_gabor()`. At each iteration, candidate atoms are evaluated against
+the current residual using FFT-based projections and analytical phase
+optimization. Only the selected atoms are constructed in the time domain,
+without materializing the full dictionary matrix.
+
+```{r mp_core_gabor_example, include = TRUE, echo = TRUE, warning = FALSE}
+fit_gabor <- mp_core_gabor(
+  atoms_dict = atoms_dict,
+  signal = signal,
+  channel = 1,
+  n_nonzero_coefs = 10,
+  verbose = FALSE
+)
+
+fit_gabor$n_iters
+fit_gabor$relative_residual_energy
+```
+
+### Validation using a synthetic sparse signal {.unnumbered}
+
+To validate the behavior of the general sparse decomposition solvers, we use a 
+synthetic signal with a known sparse representation. The procedure applies to 
+both MP and OMP; here, OMP is used as a representative example.
+
+First we construct the dictionary. The dictionary contains sinusoidal atoms 
+at several frequencies, while only 
+three atoms are used to generate the signal. This allows the selected atoms, 
+estimated coefficients, and reconstruction error to be compared directly with 
+the known ground truth.
+
+Each column of the matrix represents one dictionary atom. The atoms are
+normalized to unit L2 norm so that the coefficients used to generate the
+signal can be compared directly with the coefficients estimated by OMP.
+
+```{r validation_1, include = TRUE, echo = TRUE, warning = FALSE}
+set.seed(1)
+
+N <- 256
+t <- (0:(N - 1)) / N
+
+dictionary <- cbind(
+  sin(2 * pi * 3  * t),  cos(2 * pi * 3  * t),  sin(2 * pi * 7  * t),
+  cos(2 * pi * 7  * t),  sin(2 * pi * 12 * t),  cos(2 * pi * 12 * t),
+  sin(2 * pi * 20 * t),  cos(2 * pi * 20 * t)
+)
+
+# Unit-L2 normalization of dictionary atoms.
+dictionary <- sweep(dictionary, 2, sqrt(colSums(dictionary^2)), "/")
+
+colnames(dictionary) <- c(
+  "sin_3", "cos_3",  "sin_7", "cos_7",  
+  "sin_12", "cos_12",  "sin_20", "cos_20"
+)
+```
+
+Second, we generate a signal with known sparse representation. The signal 
+is generated using only three non-zero coefficients. Therefore,
+the true support consists of the atoms `cos_3`, `sin_12`, and `cos_20`.
+
+```{r validation_2, include = TRUE, echo = TRUE, warning = FALSE}
+true_coef <- c(0, 1.5, 0, 0, -0.8, 0, 0, 0.5)
+true_atoms <- c("cos_3", "sin_12", "cos_20")
+
+signal <- as.vector(dictionary %*% true_coef)
+```
+
+Now, we can do the  OMP decomposition. Because the signal was generated exactly 
+from three dictionary atoms, OMP
+should recover the same support and the corresponding coefficients.
+
+```{r validation_3, include = TRUE, echo = TRUE, warning = FALSE}
+out <- omp_core(
+  dictionary = dictionary,
+  signal = signal,
+  n_nonzero_coefs = 3
+)
+
+colnames(out$selected_atoms)
+
+out$coefs
+```
+
+For the noise-free signal, the selected support should match the known
+support and the relative reconstruction error should be close to zero.
+The reconstruction error is at the level of numerical precision, indicating 
+exact recovery of the noise-free signal.
+
+```{r validation_4, include = TRUE, echo = TRUE, warning = FALSE}
+setequal(colnames(out$selected_atoms), true_atoms)
+
+relative_error <- sqrt(sum((signal - out$reconstruction)^2)) / sqrt(sum(signal^2))
+relative_error
+```
+
+Now, we can examine the robustness to additive noise. 
+The noisy example demonstrates whether the same sparse support can still be
+identified when the observed signal is perturbed. Since the clean signal is
+known in this synthetic example, the reconstructed signal can also be
+compared directly with the noise-free ground truth.
+
+```{r validation_5, include = TRUE, echo = TRUE, warning = FALSE}
+signal_noisy <- signal + rnorm(N, sd = 0.1)
+
+out_noisy <- omp_core(
+  dictionary = dictionary,
+  signal = signal_noisy,
+  n_nonzero_coefs = 3
+)
+
+colnames(out_noisy$selected_atoms)
+
+out_noisy$coefs
+
+setequal(colnames(out_noisy$selected_atoms), true_atoms)
+```
+
+Despite additive Gaussian noise, OMP recovered the same three-atom support, 
+while the reconstruction remained close to the known clean signal.
+
+```{r validation_6, include = TRUE, echo = TRUE, warning = FALSE}
+relative_residual_error <- sqrt(
+  sum((signal_noisy - out_noisy$reconstruction)^2)
+  ) / sqrt(sum(signal_noisy^2))
+
+relative_residual_error
+
+relative_clean_error <- sqrt(
+  sum((signal - out_noisy$reconstruction)^2)
+  ) / sqrt(sum(signal^2))
+
+relative_clean_error
+```
+
+### Relationship between MP-Matrix, OMP-Matrix, MP-Gabor, OMP-Gabor, and EMPI backends {.unnumbered}
+
+The package provides four native R implementations: MP-Matrix and OMP-Matrix for 
+matrix-based dictionaries, and MP-Gabor and OMP-Gabor for parameterized Gabor dictionaries. 
+EMPI is an external high-performance C++ implementation of Gabor-based Matching Pursuit.
+
+The diagram below summarizes the **three available decomposition workflows** and
+their relationship within the package. Blue boxes denote R functions, whereas 
+peach boxes represent workflow components, inputs, or returned objects. 
+Panel (b) shows the main steps performed internally by `mp_omp_execute()`.
+
+```{r fig_1, echo=FALSE, out.width="100%", fig.align="center"}
+knitr::include_graphics("../man/figures/main_workflows.png")
+```
+
+The **MP-Matrix / OMP-Matrix workflow** operates directly on a user-defined numeric
+dictionary and input signal through `mp_core()` or `omp_core()`. It is independent
+of the Gabor-specific dictionary construction utilities and can therefore be used
+with arbitrary matrix dictionaries. These functions return low-level decomposition
+results, giving the user direct control over the dictionary and the decomposition
+procedure.
+
+The **MP-Gabor / OMP-Gabor workflow**, implemented by `mp_omp_execute()`,
+provides a higher-level interface for Gabor-based MP and OMP decomposition. It
+integrates dictionary specification or generation, dictionary reading, iterative
+atom selection against the current residual, and aggregation of channel-specific
+results into an object of class `"mp"`. If no XML dictionary specification is
+supplied, `generate_xml_dict()` creates one internally; otherwise, the
+user-provided XML file is used. The specification is processed by
+`read_gabor_dict()` to construct a parameterized dictionary, which is passed
+directly to `mp_core_gabor()` or `omp_core_gabor()`. These functions use FFT-based
+candidate evaluation and analytical phase optimization, materializing only the
+selected time-domain atoms rather than the complete dictionary.
+
+The **EMPI workflow** provides an alternative MP implementation
+through `empi_execute()`. In this case, decomposition is performed by the external
+high-performance C++ EMPI backend rather than by the native R MP/OMP core functions.
+The wrapper integrates the external decomposition results into the same
+package-level `"mp"` representation, allowing them to be handled using the same
+downstream visualization functions, including `plot()` and `tf_map()`.
+
+Thus, the three workflows differ mainly in the 
+**dictionary representation and decomposition backend**: direct matrix-based 
+MP/OMP for arbitrary user-defined dictionaries, the integrated native Gabor MP/OMP
+workflow, and the external EMPI-based Gabor MP workflow. The latter two return a
+common `"mp"` object, facilitating consistent visualization and interpretation
+within the package.
+
+[Back to menu](#top)
+
+## XML-based atom dictionary specification
+
+The XML file encodes the structure of a dictionary of basis functions (Gabor atoms), 
+including window lengths, window shifts, and frequency grids used during signal 
+analysis. A simple example illustrates how atom parameters are encoded in the XML file. 
+Consider the following **block**:
+
+```
+<block>
+<param name="windowLen" value="17"/>
+<param name="windowShift" value="1"/>
+<param name="fftSize" value="32"/>
+</block>
+```
+
+Assume that the analyzed signal is sampled at $1\;024$ Hz and has a duration of $1$ second. We define:
+
+ - Sampling frequency: ($f_s = 1\;024\ \text{Hz}$)
+ - Signal duration: ($T = 1\ \text{sec.}$)
+ - Number of samples: ($N = 1\;024$)
+ - Window length: ($L = 17$)
+ - Window shift: ($S = 1$)
+ - FFT size: $32$
+
+### Number of window positions {.unnumbered}
+
+With a shift of one sample ($S = 1$), the number of possible window positions is
+
+$$
+N_{\text{windows}} = N - L + 1 = 1\;024 - 17 + 1 = 1\;008
+$$
+
+### Number of frequency bins {.unnumbered}
+
+
+For an FFT size of $32$, and because the analyzed signal is real-valued,
+it is sufficient to consider the non-negative frequencies from 0 to the
+Nyquist frequency. Thus, the number of frequency bins is
+
+$$
+N_{\text{freq}} = \frac{32}{2} + 1 = 17
+$$
+For a sampling frequency of $1024$ Hz, the frequency resolution is
+
+$$
+\Delta f = \frac{1024}{32} = 32\ \text{Hz}.
+$$
+
+Therefore, the frequencies are:
+
+$$
+0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448, 480, 512\ \text{Hz}
+$$
+
+### The total number of atoms {.unnumbered}
+
+
+$$
+N_{\text{atoms}} = N_{\text{windows}} \times N_{\text{freq}}
+= 1\;008 \times 17 = 17\;136
+$$
+
+
+In other words, for each of the $1\;008$ possible positions of the $17$-sample window, $17$ atoms corresponding to different FFT frequencies are generated.
+
+
+### Multiple-block dictionaries {.unnumbered}
+
+A practical dictionary usually consists of multiple blocks with different window lengths, shifts, and FFT sizes. The calculations for each block are analogous to those shown above. The results for the example dictionary are summarized in the table below. As above, the sampling frequency is ($f_s = 1\;024\ \text{Hz}$) and the signal duration is ($T = 1\ \text{sec.}$), giving the number of samples ($N = 1\;024$). In total, the XML file defines parameters for $185\;365$ atoms.
+
+```
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<dict>
+<block>
+<param name="windowLen" value="17"/>
+<param name="windowShift" value="1"/>
+<param name="fftSize" value="32"/>
+</block>
+<block>
+<param name="windowLen" value="27"/>
+<param name="windowShift" value="1"/>
+<param name="fftSize" value="64"/>
+</block>
+<block>
+<param name="windowLen" value="41"/>
+<param name="windowShift" value="2"/>
+<param name="fftSize" value="128"/>
+</block>
+<block>
+<param name="windowLen" value="65"/>
+<param name="windowShift" value="3"/>
+<param name="fftSize" value="128"/>
+</block>
+<block>
+<param name="windowLen" value="103"/>
+<param name="windowShift" value="6"/>
+<param name="fftSize" value="256"/>
+</block>
+<block>
+<param name="windowLen" value="163"/>
+<param name="windowShift" value="9"/>
+<param name="fftSize" value="512"/>
+</block>
+<block>
+<param name="windowLen" value="259"/>
+<param name="windowShift" value="15"/>
+<param name="fftSize" value="512"/>
+</block>
+<block>
+<param name="windowLen" value="409"/>
+<param name="windowShift" value="24"/>
+<param name="fftSize" value="1024"/>
+</block>
+<block>
+<param name="windowLen" value="647"/>
+<param name="windowShift" value="39"/>
+<param name="fftSize" value="2048"/>
+</block>
+<block>
+<param name="windowLen" value="1023"/>
+<param name="windowShift" value="61"/>
+<param name="fftSize" value="2048"/>
+</block>
+<block>
+<param name="windowLen" value="1619"/>
+<param name="windowShift" value="97"/>
+<param name="fftSize" value="4096"/>
+</block>
+</dict>
+```
+
+| windowLen  | windowShift  | fftSize | number of windows | number of frequencies  | number of atoms |
+|-----------:|-------------:|--------:|------------------:|-----------------------:|----------------:|
+| 17         | 1            | 32      | 1008              | 17                     | 17 136          |
+| 27         | 1            | 64      | 998               | 33                     | 32 934          |
+| 41         | 2            | 128     | 492               | 65                     | 31 980          |
+| 65         | 3            | 128     | 320               | 65                     | 20 800          |
+| 103        | 6            | 256     | 154               | 129                    | 19 866          |
+| 163        | 9            | 512     | 96                | 257                    | 24 672          |
+| 259        | 15           | 512     | 52                | 257                    | 13 364          |
+| 409        | 24           | 1024    | 26                | 513                    | 13 338          |
+| 647        | 39           | 2048    | 10                | 1025                   | 10 250          |
+| 1023       | 61           | 2048    | 1                 | 1025                   | 1 025           |
+| 1619       | 97           | 4096    | 0                 | 2049                   | 0               |
+
+
+The last two blocks illustrate special cases:
+
+```
+<block>
+<param name="windowLen" value="1023"/>
+<param name="windowShift" value="61"/>
+<param name="fftSize" value="2048"/>
+</block>
+<block>
+<param name="windowLen" value="1619"/>
+<param name="windowShift" value="97"/>
+<param name="fftSize" value="4096"/>
+</block>
+```
+
+The last two blocks illustrate a boundary case resulting from the finite signal length. For `windowLen` = $1\;023$, the window can be placed only once within the 1024-sample signal, resulting in $1\;025$ atoms corresponding to the available frequency bins. For the final block (`windowLen` = $1\;619$), the window length exceeds the signal length, so no fully contained atom can be generated. This behavior follows directly from the `full_atoms_in_signal = TRUE` convention, under which only atoms whose complete support lies within the signal boundaries are included.
+
+
+A regular pattern can be observed in the dictionary construction: the ratio of `windowShift` to `windowLen` is nearly constant across all blocks (approximately 0.06). This means that consecutive windows overlap by about 94%.
+
+Furthermore, as the window length increases, the frequency resolution also increases. This is a direct consequence of the time–frequency uncertainty principle - the longer the window, the better the ability to distinguish closely spaced frequencies, but at the expense of time localization.
+
+Therefore, it is beneficial to analyze a larger number of frequency components for long windows, as they provide meaningful frequency information. In contrast, for short windows, a very dense frequency grid would not contribute much additional information because the frequency resolution is fundamentally limited by the window length itself.
+
+In summary, the dictionary provides an approximately uniform coverage of the time–frequency plane - short windows are associated with many temporal positions and relatively few frequency bins, whereas long windows have fewer time positions but a much denser frequency sampling.
+
+[Back to menu](#top)
+
+## XML-based atom dictionary generator
+
+The package includes a utility for generating XML-based atom dictionaries
+for MPTK-like sparse decomposition algorithms. The generator creates
+multiscale Gabor dictionaries with logarithmically distributed window
+lengths, automatically selecting window shifts and FFT sizes for each atom
+scale.
+
+The generated dictionaries support multiresolution signal analysis by
+combining short atoms for transient components and long atoms for slowly
+varying structures. The XML specification may include atom scales longer
+than the analyzed signal. Whether such atoms are retained during dictionary
+construction depends on the `full_atoms_in_signal` setting. When
+`full_atoms_in_signal = TRUE`, only atoms fully contained within the signal
+are included; otherwise, longer atoms may be handled using zero-padding.
+
+```{r generate_dict, include = TRUE, echo = TRUE, warning = FALSE}
+# Generate a dictionary for a 512-sample signal
+xml_file <- tempfile(fileext = ".xml")
+
+dict <- generate_xml_dict (
+   N = 512,
+   file = xml_file,
+   max_window_length = "3N"
+)
+
+dict
+```
+
+The generated XML specification may contain atom scales longer than the
+analyzed signal. Whether such atoms are retained depends on the
+`full_atoms_in_signal` argument used when the dictionary specification is
+read.
+
+```{r read_gabor_dict_2, include = TRUE, echo = TRUE, warning = FALSE}
+# Read the dictionary specification and retain only atoms
+# fully contained within the analyzed signal
+dict_full <- read_gabor_dict(
+   xml_file = xml_file,
+   sampling_frequency = 256,
+   duration = 2,
+   full_atoms_in_signal = TRUE,
+   verbose = FALSE
+)
+
+dict_padded <- read_gabor_dict(
+   xml_file = xml_file,
+   sampling_frequency = 256,
+   duration = 2,
+   full_atoms_in_signal = FALSE,
+   verbose = FALSE
+)
+
+dim(dict_full)
+dim(dict_padded)
+```
+With `full_atoms_in_signal = TRUE`, only atoms whose complete support lies
+within the analyzed signal are retained, resulting in $85\;137$ candidate atoms.
+When `full_atoms_in_signal = FALSE`, atoms extending beyond the signal
+boundaries are also allowed through zero-padding, increasing the dictionary
+size to $150\;558$ atoms. The difference is particularly pronounced for short
+signals, for which long atom scales have relatively few positions that are
+fully contained within the signal boundaries.
+
+[Back to menu](#top)
+
+## Bibliography
